@@ -1,7 +1,7 @@
 :: Windows Incident Response Script
 :: By Jeremy Brice
 :: dfir@cyberbyteir.com
-:: Updated: 2026-11-12
+:: Updated: 2026-12-22
 
 @echo OFF
 
@@ -55,7 +55,20 @@ for %%L in (A B C D E F G H I J K L M N O P Q R S T U V W X Y Z) do if /I "!outp
 if not defined drive_ok goto :baddrive
 if not exist "!output_drive!:\" goto :baddrive
 
-set "output_dir=%output_drive%:\%COMPUTERNAME%"
+:: Each run gets its own UTC-stamped folder, so a rerun cannot overwrite or append to earlier evidence.
+:: Without PowerShell the stamp comes from the local cmd clock and ends in _local
+:rundir
+set "run_id="
+for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "[DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')" 2^>nul`) do set "run_id=%%T"
+if not defined run_id (
+    set "run_id=%date%_%time%_local"
+    for %%C in ("/" ":" "." "," " ") do set "run_id=!run_id:%%~C=-!"
+)
+set "output_dir=%output_drive%:\%COMPUTERNAME%\%run_id%"
+if exist "%output_dir%\" (
+    timeout /t 1 /nobreak >nul 2>&1
+    goto :rundir
+)
 set "vol=%output_dir%\vol_data"
 set "log_file=%output_dir%\log.txt"
 
@@ -80,6 +93,7 @@ exit /b 1
 echo Hostname: %COMPUTERNAME%
 >> "%log_file%" echo Hostname                  : %COMPUTERNAME%
 >> "%log_file%" echo Script                    : "%~f0"
+>> "%log_file%" echo Output folder             : "%output_dir%"
 >> "%log_file%" echo System clock (cmd, local) : %date% %time%
 for /f "usebackq delims=" %%L in (`powershell -NoProfile -Command "$n=Get-Date; $tz=[TimeZoneInfo]::Local; $os=Get-CimInstance Win32_OperatingSystem; $cs=Get-CimInstance Win32_ComputerSystem; $me=[Security.Principal.WindowsIdentity]::GetCurrent().Name; 'Collection started (UTC)  : '+$n.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); 'System clock (local)      : '+$n.ToString('yyyy-MM-ddTHH:mm:sszzz'); 'Time zone                 : '+$tz.Id+' / '+$tz.DisplayName; 'UTC offset (current)      : '+$tz.GetUtcOffset($n); 'Daylight saving in effect : '+$tz.IsDaylightSavingTime($n); 'Last boot (UTC)           : '+$os.LastBootUpTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); 'Running as                : '+$me; 'Console user              : '+$(if($cs.UserName){$cs.UserName}else{'none detected'}); if($cs.UserName -and ($cs.UserName -ne $me)){'WARNING: Running account differs from the console user. Per-user items (environment variables, net use, clipboard history) reflect the running account.'}" 2^>^&1`) do (
     echo %%L
@@ -388,7 +402,7 @@ goto :ftkdrive
 if not exist "%output_dir%\ftk\" mkdir "%output_dir%\ftk"
 cd /D "%kit_dir%TOOLS\FS_Acquisition\FTK_Imager-commandline"
 call :log "Started FTK Logical acquisition of !c!: - !how!"
-start "" /wait "%kit_dir%TOOLS\FS_Acquisition\FTK_Imager-commandline\ftkimager.exe" !c!:"%output_dir%\ftk\log_image_!c!" --e01 --compress 6 --no-sha1
+start "" /wait "%kit_dir%TOOLS\FS_Acquisition\FTK_Imager-commandline\ftkimager.exe" !c!: "%output_dir%\ftk\log_image_!c!" --e01 --compress 6 --no-sha1
 call :finish "FTK Logical acquisition of !c!:" "%output_dir%\ftk\log_image_!c!.E01"
 goto :ftkdrive
 

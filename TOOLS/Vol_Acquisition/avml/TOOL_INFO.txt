@@ -1,5 +1,5 @@
 AVML (Acquire Volatile Memory for Linux)
-Version: Latest
+Version: 0.21.0
 Vendor: Microsoft
 Download: https://github.com/microsoft/avml/releases
 License: MIT

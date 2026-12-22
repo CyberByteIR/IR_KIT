@@ -9,7 +9,9 @@ This document lists all third-party tools used by the IR_KIT scripts. These tool
 | Tool | Version | Platform | Download | License |
 |------|---------|----------|----------|---------|
 | WinPmem | mini x64 RC2 | Windows | https://github.com/Velocidex/WinPmem/releases | Apache 2.0 |
-| AVML | Latest | Linux | https://github.com/microsoft/avml/releases | MIT |
+| AVML | 0.21.0 | Linux | https://github.com/microsoft/avml/releases | MIT |
+
+> **Note:** `lin_IR.sh` calls `avml acquire`, a subcommand that older AVML releases (such as 0.14.0) do not have. Use 0.21.0 or later. Download the `avml` asset (x86-64) and keep the file name `avml`.
 
 ## Volatile Data / Artifact Collection
 

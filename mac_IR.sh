@@ -3,7 +3,7 @@
 # Mac Incident Response Script
 # By Jeremy Brice
 # dfir@cyberbyteir.com
-# Updated: 2026-11-12
+# Updated: 2026-12-22
 
 # -e is deliberately not set: a failed collector is logged and skipped, it must not abort the run
 set -uo pipefail
@@ -11,8 +11,16 @@ set -uo pipefail
 # Configuration Variables
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 UAC_PATH="$SCRIPT_DIR/TOOLS/Vol_Acquisition/uac/uac"
+UAC_DIR="$(dirname "$UAC_PATH")"
 FUJI_PATH="$SCRIPT_DIR/TOOLS/FS_Acquisition/Fuji/FujiApp.dmg"
-OUTPUT_DIR="$SCRIPT_DIR/$(hostname)"
+HOST_NAME="$(hostname)"
+# Each run gets its own UTC-stamped folder, so a rerun cannot overwrite earlier evidence
+RUN_ID="$(date -u +"%Y%m%dT%H%M%SZ")"
+while [[ -e "$SCRIPT_DIR/$HOST_NAME/$RUN_ID" ]]; do
+    sleep 1
+    RUN_ID="$(date -u +"%Y%m%dT%H%M%SZ")"
+done
+OUTPUT_DIR="$SCRIPT_DIR/$HOST_NAME/$RUN_ID"
 LOG_FILE="$OUTPUT_DIR/log.txt"
 ISSUES=0
 FAILURES=0
@@ -78,6 +86,7 @@ log_run_header() {
         echo "==== IR Kit mac_IR.sh ===="
         echo "Hostname                 : $(hostname)"
         echo "Script                   : $SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
+        echo "Output folder            : $OUTPUT_DIR"
         echo "Running as               : $(id -un) (uid $EUID)${SUDO_USER:+, via sudo from $SUDO_USER}"
         echo "Console user             : $(stat -f%Su /dev/console 2>&1)"
         echo "Collection started (UTC) : $(ts)"
@@ -131,7 +140,10 @@ acquire_uac() {
     log "Started UAC acquisition"
     echo "Output directory: $OUTPUT_DIR/uac"
 
-    "$UAC_PATH" -p ir_triage "$OUTPUT_DIR/uac" || rc=$?
+    # UAC only starts from its own directory. sh needs no execute bit on uac itself, but the
+    # helpers under bin/ do, and git and 7z copies arrive without it
+    chmod -R u+x "$UAC_DIR/bin" 2> /dev/null
+    ( cd "$UAC_DIR" && sh ./uac -p ir_triage "$OUTPUT_DIR/uac" ) || rc=$?
     if (( rc != 0 )); then
         log "FAILED: UAC acquisition - uac exit code $rc"
         return 1
@@ -178,10 +190,10 @@ main() {
     log_system_info
 
     # Perform UAC acquisition; a missing tool must not stop the Fuji acquisition
-    if [[ -x "$UAC_PATH" ]]; then
+    if [[ -f "$UAC_PATH" ]]; then
         acquire_uac
     else
-        log "SKIPPED: UAC acquisition - UAC not found or not executable at $UAC_PATH"
+        log "SKIPPED: UAC acquisition - UAC not found at $UAC_PATH"
     fi
 
     # Perform fuji acquisition

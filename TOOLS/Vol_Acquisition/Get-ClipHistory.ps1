@@ -77,7 +77,8 @@ if (-not $result -or $result.Status -ne 'Success') {
 }
 
 # --- Extraction -------------------------------------------------------------
-$rows = foreach ($i in $result.Items) {
+# @() keeps Count correct for zero or one item; PowerShell 5.1 returns no Count for a single object
+$rows = @(foreach ($i in $result.Items) {
     $text = $null
     $html = $null
     try { if ($i.Content.AvailableFormats -contains 'Text')        { $text = Await ($i.Content.GetTextAsync()) ([string]) } } catch {}
@@ -91,7 +92,7 @@ $rows = foreach ($i in $result.Items) {
         Text          = $text
         HtmlFormat    = $html
     }
-}
+})
 
 Log "Items returned: $($rows.Count)"
 

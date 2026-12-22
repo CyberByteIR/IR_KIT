@@ -3,8 +3,8 @@
 **Author:** Jeremy Brice - CyberByte  
 **Contact:** dfir@cyberbyteir.com  
 **Website:** https://CyberByteIR.com  
-**Last Updated:** 2026-11-12  
-**Version:** v2.8.0  
+**Last Updated:** 2026-12-22  
+**Version:** v2.9.0  
 **License:** MIT (scripts only - see LICENSE)
 
 ---
@@ -69,14 +69,14 @@ To capture the live history, run `win_clip_history.bat` **as the subject user, n
 win_clip_history.bat
 ```
 
-The script confirms the executing account against the console user, warns if the console is elevated, and writes to `<drive>:\<HOSTNAME>\vol_data\clipboard_<username>\` — `clipboard_history.csv` (with SHA256), `_context.txt`, feature state, `cbdhsvc`/`rdpclip` process context, and pinned items.
+The script warns if the executing account is not the console user or if the console is elevated, and writes to its own folder, `<drive>:\<HOSTNAME>\<UTC time>_clipboard_<username>\` — `log.txt`, `clipboard_history.csv` (with SHA256), `_context.txt`, feature state, `cbdhsvc`/`rdpclip` process context, and pinned items.
 
 Requires Windows 10 1809+ and Windows PowerShell 5.1 (PowerShell 7 cannot project the WinRT types). Keep the console window in the foreground during collection. If the history call fails, fall back to carving `cbdhsvc` from the memory image.
 
 ## Linux Collection Workflow (lin_IR.sh)
 
 1. System information collection
-2. Memory acquisition via AVML
+2. Memory acquisition via AVML, saved as `avml/mem.lime.compressed`. This is AVML's Snappy-compressed format; run `avml convert mem.lime.compressed mem.lime` for tools that need plain LiME
 3. Artifact collection via UAC (profile: ir_triage)
 
 A missing or failed tool is logged and the remaining steps still run. The script exits non-zero if any step failed or was skipped.
@@ -117,9 +117,17 @@ sudo ./mac_IR.sh
 
 ## Output
 
-All collected data is saved to `<drive>:\<HOSTNAME>\` (Windows) or `<script_dir>/<hostname>/` (Linux/macOS), with a `log.txt` tracking each collection phase.
+Every run writes to a new folder named for its UTC start time, so a rerun never overwrites or adds to earlier output:
 
-`log.txt` opens with a header recorded before anything is collected: hostname, script path, running account, console user (Windows, macOS), system clock in UTC and local time, time zone and UTC offset, and last boot. Compare that clock with a trusted time source and note any offset. Every entry after the header is stamped per event in ISO-8601 UTC.
+| Script | Output folder |
+|---|---|
+| `win_IR.bat` | `<drive>:\<HOSTNAME>\<YYYYMMDDTHHMMSSZ>\` |
+| `win_clip_history.bat` | `<drive>:\<HOSTNAME>\<YYYYMMDDTHHMMSSZ>_clipboard_<username>\` |
+| `lin_IR.sh`, `mac_IR.sh` | `<script_dir>/<hostname>/<YYYYMMDDTHHMMSSZ>/` |
+
+Each folder has its own `log.txt` tracking the collection. If PowerShell is unavailable on Windows, the folder name uses the local clock and ends in `_local`.
+
+`log.txt` opens with a header recorded before anything is collected: hostname, script path, output folder, running account, console user (Windows, macOS), system clock in UTC and local time, time zone and UTC offset, and last boot. Compare that clock with a trusted time source and note any offset. Every entry after the header is stamped per event in ISO-8601 UTC. `win_clip_history.bat` stamps its entries the same way under a shorter header (local system clock only); its account and host details are in `_context.txt`.
 
 | Entry prefix | Meaning |
 |---|---|

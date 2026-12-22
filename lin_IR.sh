@@ -3,7 +3,7 @@
 # Linux Incident Response Script
 # By Jeremy Brice
 # dfir@cyberbyteir.com
-# Updated: 2026-11-12
+# Updated: 2026-12-22
 
 # -e is deliberately not set: a failed collector is logged and skipped, it must not abort the run
 set -uo pipefail
@@ -14,8 +14,17 @@ SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 AVML_PATH="$SCRIPT_DIR/TOOLS/Vol_Acquisition/avml/avml"
 #echo "AVML path: $AVML_PATH"
 UAC_PATH="$SCRIPT_DIR/TOOLS/Vol_Acquisition/uac/uac"
+UAC_DIR="$(dirname "$UAC_PATH")"
 #echo "UAC path: $UAC_PATH"
-OUTPUT_DIR="$SCRIPT_DIR/$(hostname)"
+# uname -n is POSIX; the hostname command is absent from some minimal distributions
+HOST_NAME="$(uname -n)"
+# Each run gets its own UTC-stamped folder, so a rerun cannot overwrite earlier evidence
+RUN_ID="$(date -u +"%Y%m%dT%H%M%SZ")"
+while [[ -e "$SCRIPT_DIR/$HOST_NAME/$RUN_ID" ]]; do
+    sleep 1
+    RUN_ID="$(date -u +"%Y%m%dT%H%M%SZ")"
+done
+OUTPUT_DIR="$SCRIPT_DIR/$HOST_NAME/$RUN_ID"
 #echo "Output directory: $OUTPUT_DIR"
 LOG_FILE="$OUTPUT_DIR/log.txt"
 ISSUES=0
@@ -83,8 +92,9 @@ log_run_header() {
 
     {
         echo "==== IR Kit lin_IR.sh ===="
-        echo "Hostname                 : $(hostname)"
+        echo "Hostname                 : $HOST_NAME"
         echo "Script                   : $(readlink -f "$0")"
+        echo "Output folder            : $OUTPUT_DIR"
         echo "Running as               : $(id -un) (uid $EUID)${SUDO_USER:+, via sudo from $SUDO_USER}"
         echo "Collection started (UTC) : $(ts)"
         echo "System clock (local)     : $(date +"%Y-%m-%dT%H:%M:%S%z")"
@@ -102,11 +112,12 @@ log_run_header() {
 # Function / memory acquisition
 acquire_memory() {
     mkdir -p "$OUTPUT_DIR/avml"
-    local avml_output_file="$OUTPUT_DIR/avml/mem.lime" rc=0
+    local avml_output_file="$OUTPUT_DIR/avml/mem.lime.compressed" rc=0
     log "Started Memory acquisition"
     echo "Output file: $avml_output_file"
 
-    "$AVML_PATH" --compress "$avml_output_file" || rc=$?
+    # Snappy-compressed AVML format, not plain LiME: "avml convert <in> <out>" produces LiME
+    "$AVML_PATH" acquire --compress "$avml_output_file" || rc=$?
     if (( rc != 0 )); then
         log "FAILED: Memory acquisition - avml exit code $rc"
         return 1
@@ -115,7 +126,7 @@ acquire_memory() {
         log "FAILED: Memory acquisition - avml exit code 0 but no image written to $avml_output_file"
         return 1
     fi
-    log "Completed Memory acquisition - avml --compress, $(wc -c < "$avml_output_file" | tr -d ' ') bytes"
+    log "Completed Memory acquisition - avml acquire --compress, $(wc -c < "$avml_output_file" | tr -d ' ') bytes"
 }
 
 # Function / system information
@@ -125,7 +136,7 @@ log_system_info() {
     log "Started System Information acquisition"
 
     {
-        echo "Hostname: $(hostname)"
+        echo "Hostname: $HOST_NAME"
         echo "Kernel: $(uname -r)"
         echo "Architecture: $(uname -m)"
         echo "Total Memory: $(LC_ALL=C free -h | awk '/^Mem:/ {print $2}')"
@@ -145,7 +156,10 @@ acquire_uac() {
     log "Started UAC acquisition"
     echo "Output directory: $OUTPUT_DIR/uac"
 
-    "$UAC_PATH" -p ir_triage "$OUTPUT_DIR/uac" || rc=$?
+    # UAC only starts from its own directory. sh needs no execute bit on uac itself, but the
+    # helpers under bin/ do, and git and 7z copies arrive without it
+    chmod -R u+x "$UAC_DIR/bin" 2> /dev/null
+    ( cd "$UAC_DIR" && sh ./uac -p ir_triage "$OUTPUT_DIR/uac" ) || rc=$?
     if (( rc != 0 )); then
         log "FAILED: UAC acquisition - uac exit code $rc"
         return 1
@@ -167,17 +181,23 @@ main() {
     log_system_info
 
     # Perform memory acquisition; a missing tool must not stop the UAC collection
+    # git and 7z copies arrive without the execute bit
+    if [[ -f "$AVML_PATH" && ! -x "$AVML_PATH" ]]; then
+        chmod u+x "$AVML_PATH" 2> /dev/null
+    fi
     if [[ -x "$AVML_PATH" ]]; then
         acquire_memory
+    elif [[ -f "$AVML_PATH" ]]; then
+        log "SKIPPED: Memory acquisition - $AVML_PATH cannot be made executable (read-only or noexec media?)"
     else
-        log "SKIPPED: Memory acquisition - AVML not found or not executable at $AVML_PATH"
+        log "SKIPPED: Memory acquisition - AVML not found at $AVML_PATH"
     fi
 
     # Perform UAC acquisition
-    if [[ -x "$UAC_PATH" ]]; then
+    if [[ -f "$UAC_PATH" ]]; then
         acquire_uac
     else
-        log "SKIPPED: UAC acquisition - UAC not found or not executable at $UAC_PATH"
+        log "SKIPPED: UAC acquisition - UAC not found at $UAC_PATH"
     fi
 
     log "Completed Acquisition - $ISSUES FAILED/WARNING/SKIPPED entries, review $LOG_FILE"

@@ -2,7 +2,7 @@
 :: Companion to win_IR.bat - run separately in the subject user's session
 :: By Jeremy Brice
 :: dfir@cyberbyteir.com
-:: Updated: 2026-10-30
+:: Updated: 2026-12-22
 
 @echo OFF
 setlocal enabledelayedexpansion
@@ -17,7 +17,8 @@ echo   any other account returns that account's data or nothing.
 echo.
 
 :: Elevation check - elevation is a FAILURE condition for this script
-net session >nul 2>&1
+:: fltmc needs an elevated token and, unlike net session, does not depend on the Server service
+fltmc >nul 2>&1
 if %errorlevel% equ 0 (
     echo  [31m WARNING: This console is running with administrator privileges. [0m
     echo  [31m If UAC was satisfied with separate admin credentials, you are   [0m
@@ -30,15 +31,19 @@ if %errorlevel% equ 0 (
 
 :: Confirm identity before proceeding
 echo  Executing account : %USERDOMAIN%\%USERNAME%
-for /f "tokens=2 delims==" %%A in ('wmic computersystem get username /value 2^>nul ^| find "="') do set "console_user=%%A"
+:: Read through CIM: wmic is no longer installed by default on current Windows 11 releases
+set "console_user="
+for /f "usebackq delims=" %%A in (`powershell -NoProfile -Command "(Get-CimInstance Win32_ComputerSystem).UserName" 2^>nul`) do set "console_user=%%A"
+if not defined console_user set "console_user=none detected"
 echo  Console user      : !console_user!
 echo  Hostname          : %COMPUTERNAME%
+if /I not "!console_user!"=="%USERDOMAIN%\%USERNAME%" echo  [33m WARNING: Executing account and console user do not match. [0m
 echo.
 set "ok="
 set /P ok=[33m Is %USERDOMAIN%\%USERNAME% the account under investigation? [Y/N]: [0m
 if /I not "%ok%" EQU "Y" goto :abort
 
-:: Output location - must match the win_IR.bat destination
+:: Output location - use the same drive as win_IR.bat; this script writes its own run folder there
 echo.
 set /p output_drive=Drive letter for output [ex. D] (leave blank for %~d0\):
 if "%output_drive%"=="" set "output_drive=%~d0"
@@ -49,23 +54,38 @@ if "!LAST_CHAR!"=="\" set "output_drive=!output_drive:~0,-1!" & goto trim
 if "!LAST_CHAR!"=="/" set "output_drive=!output_drive:~0,-1!" & goto trim
 if "!LAST_CHAR!"==":" set "output_drive=!output_drive:~0,-1!" & goto trim
 
-set "output_dir=%output_drive%:\%COMPUTERNAME%"
-set "clip_dir=%output_dir%\vol_data\clipboard_%USERNAME%"
+:: Each run gets its own UTC-stamped folder, so a rerun cannot overwrite or append to earlier evidence.
+:: Without PowerShell the stamp comes from the local cmd clock and ends in _local
+:rundir
+set "run_id="
+for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "[DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')" 2^>nul`) do set "run_id=%%T"
+if not defined run_id (
+    set "run_id=%date%_%time%_local"
+    for %%C in ("/" ":" "." "," " ") do set "run_id=!run_id:%%~C=-!"
+)
+set "output_dir=%output_drive%:\%COMPUTERNAME%\%run_id%_clipboard_%USERNAME%"
+if exist "%output_dir%\" (
+    timeout /t 1 /nobreak >nul 2>&1
+    goto :rundir
+)
+set "clip_dir=%output_dir%"
+set "log_file=%output_dir%\log.txt"
 
-:: Create tree if win_IR.bat has not run yet; harmless if it has
-if not exist "%output_dir%"                 mkdir "%output_dir%"                 2>nul
-if not exist "%output_dir%\vol_data"        mkdir "%output_dir%\vol_data"        2>nul
-if not exist "%clip_dir%"                   mkdir "%clip_dir%"                   2>nul
+mkdir "%clip_dir%" 2>nul
 
 if not exist "%clip_dir%" (
     echo  [31m ERROR: Cannot create "%clip_dir%" - check drive letter and write permissions. [0m
     goto :abort
 )
 
-echo %date%-%time%: Started Clipboard acquisition as %USERDOMAIN%\%USERNAME% >> "%output_dir%\log.txt"
+>> "%log_file%" echo ==== IR Kit win_clip_history.bat ====
+>> "%log_file%" echo System clock (cmd, local) : %date% %time%
+>> "%log_file%" echo Log entries below are stamped in UTC unless marked local (PowerShell unavailable).
+call :log "Started Clipboard acquisition as %USERDOMAIN%\%USERNAME%"
 echo Hostname: %COMPUTERNAME% >> "%clip_dir%\_context.txt"
 echo Executing account: %USERDOMAIN%\%USERNAME% >> "%clip_dir%\_context.txt"
 echo Console user: !console_user! >> "%clip_dir%\_context.txt"
+echo Collection time (UTC): !ts! >> "%clip_dir%\_context.txt"
 echo Collection time (local): %date% %time% >> "%clip_dir%\_context.txt"
 whoami /all >> "%clip_dir%\_context.txt" 2>&1
 
@@ -98,17 +118,16 @@ set "ps_rc=%errorlevel%"
 
 if "%ps_rc%"=="0" (
     echo  [32m Clipboard history retrieved. [0m
-    echo %date%-%time%: Clipboard history retrieved for %USERNAME% >> "%output_dir%\log.txt"
+    call :log "Clipboard history retrieved for %USERNAME%"
 ) else (
     echo  [31m Clipboard history NOT retrieved ^(exit %ps_rc%^). [0m
     echo  See "%clip_dir%\clipboard_collection_log.txt"
-    echo %date%-%time%: Clipboard history FAILED for %USERNAME% ^(exit %ps_rc%^) >> "%output_dir%\log.txt"
+    call :log "FAILED: Clipboard history retrieval for %USERNAME% - exit code %ps_rc%, see clipboard_collection_log.txt"
 )
 
 echo.
-echo  [32m %date%-%time%: Completed Clipboard Acquisition [0m
 echo  Output: %clip_dir%
-echo %date%-%time%: Completed Clipboard acquisition >> "%output_dir%\log.txt"
+call :log "Completed Clipboard acquisition"
 pause
 exit /b 0
 
@@ -117,3 +136,13 @@ echo.
 echo  [31m Aborted. No data collected. [0m
 pause
 exit /b 1
+
+:: call :log "message" - UTC ISO-8601 stamped entry to the console and log.txt
+:log
+set "msg=%~1"
+set "ts="
+for /f "usebackq delims=" %%T in (`powershell -NoProfile -Command "[DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')" 2^>nul`) do set "ts=%%T"
+if not defined ts set "ts=%date% %time% local"
+echo  !ts!: !msg!
+>> "%log_file%" echo !ts!: !msg!
+exit /b 0
