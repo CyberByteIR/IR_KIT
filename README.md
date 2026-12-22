@@ -4,7 +4,7 @@
 **Contact:** dfir@cyberbyteir.com  
 **Website:** https://CyberByteIR.com  
 **Last Updated:** 2026-12-22  
-**Version:** v2.9.0  
+**Version:** v2.9.1  
 **License:** MIT (scripts only - see LICENSE)
 
 ---
@@ -47,7 +47,7 @@ IR_KIT/
 The Windows script provides an interactive, menu-driven collection process:
 
 1. **Memory Acquisition** - Full physical memory dump via WinPmem
-2. **Volatile Data Collection** - DNS cache (collected first), system info and time-service state, PowerShell history for every user profile, network state (connections, firewall, Wi-Fi, shares, inbound SMB sessions, mapped drives of the running session and of every logged-on user), processes, services, scheduled tasks, user accounts and profiles, clipboard state and history, ASEPs (machine and per-user Run/RunOnce keys, Winlogon, Active Setup, Session Manager, Startup folders, IFEO and SilentProcessExit), services registry, VSS, disk info, BitLocker status, and encryption detection (EDD)
+2. **Volatile Data Collection** - DNS cache (collected first), system info and time-service state, PowerShell history for every user profile, network state (connections, firewall, Wi-Fi, shares, inbound SMB sessions, mapped drives of the running session and of every logged-on user), processes, services, scheduled tasks, user accounts and profiles, clipboard state and history, ASEPs (machine and per-user Run/RunOnce keys, Winlogon, Active Setup, Session Manager, Startup folders, IFEO and SilentProcessExit), services registry, VSS, disk info (every disk present, plus all volumes), BitLocker status, and encryption detection (EDD)
 3. **CyberTriage** - Automated host-based triage collection
 4. **KAPE** - Targeted artifact collection (KapeTriage + MemoryFiles); Modules not bundled — sync via `Get-KAPEUpdate.ps1` or `gkape.exe`
 5. **FTK Imager CLI** - Logical or physical disk imaging (E01 format)

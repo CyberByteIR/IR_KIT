@@ -277,15 +277,36 @@ call :log "Started Volatile Data acquisition - !how!"
  echo Collecting volume shadow copies
  vssadmin list shadows >> "%vol%\VSS.txt" 2>&1 || call :warn "vssadmin list shadows" "VSS.txt"
 
- echo Collecting disk information (disks 0-10)
-(
-    for /L %%N in (0,1,10) do (
-        echo select disk %%N
-        echo list partition
-        echo detail disk
-    )
-) > "%vol%\diskpart_commands.txt"
-diskpart /s "%vol%\diskpart_commands.txt" >> "%vol%\diskpart.txt" 2>&1 || call :warn "diskpart" "diskpart.txt"
+ :: Disk numbers are read from diskpart's own list, so gaps and high numbers are covered.
+ :: The second word of a disk row (Disk 0, Datentraeger 0) is its number; if none is found, 0-31 are tried
+ echo Collecting disk information
+ > "%vol%\diskpart_list.txt" echo list disk
+ diskpart /s "%vol%\diskpart_list.txt" >> "%vol%\diskpart.txt" 2>&1 || call :warn "diskpart list disk" "diskpart.txt"
+ set "disks="
+ for /f "usebackq tokens=2" %%A in ("%vol%\diskpart.txt") do (
+     set "is_num=1"
+     for /f "delims=0123456789" %%X in ("%%A") do set "is_num="
+     if defined is_num set "disks=!disks! %%A"
+ )
+ if defined disks (
+     call :log "Disks present:!disks!"
+ ) else (
+     call :log "WARNING: No disk numbers read from diskpart - trying disks 0-31, review vol_data\diskpart.txt"
+     for /L %%N in (0,1,31) do set "disks=!disks! %%N"
+ )
+ (
+     echo list volume
+     for %%N in (!disks!) do (
+         echo select disk %%N
+         echo list partition
+         echo detail disk
+     )
+     echo exit
+ ) > "%vol%\diskpart_commands.txt"
+ :: Microsoft advises 15 seconds between diskpart runs. Commands go in on stdin because diskpart /s
+ :: stops at the first error, which would lose every disk after it
+ timeout /t 15 /nobreak >nul 2>&1
+ diskpart < "%vol%\diskpart_commands.txt" >> "%vol%\diskpart.txt" 2>&1 || call :warn "diskpart disk details" "diskpart.txt"
 
 echo Collecting BitLocker / encryption information...
 manage-bde.exe -status >> "%vol%\bde-status.txt" 2>&1 || call :warn "manage-bde -status" "bde-status.txt"
